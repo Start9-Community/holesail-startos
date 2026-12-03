@@ -10,7 +10,7 @@ Holesail on StartOS runs in **server mode** only. It creates peer-to-peer tunnel
 
 ## Notes
 
-- **Adding, removing, or editing one tunnel does not restart the others** — only the changed tunnel reconciles, and each tunnel keeps its runtime data in its own area. Connection strings are stable across restarts.
+- **Adding, removing, or editing one tunnel does not restart the others** — only the changed tunnel reconciles, and each tunnel keeps its runtime data in its own area. Connection strings are stable across restarts, and change only when you switch **Public** or rotate them.
 - **Sign in to the StartOS UI at `localhost` or `127.0.0.1`** on the device running the client. StartOS rejects a sign-in from any other address, such as that device's LAN IP, with "invalid request signature".
 
 ## Getting set up
@@ -36,4 +36,5 @@ To remove a tunnel, run **Manage Tunnels** again and delete its row.
 ### Actions
 
 - **Manage Tunnels** — add and remove tunnels. Each tunnel binds one interface of one service to a Holesail connection string.
-- **View Connections** — list every active tunnel with its connection string and QR code. Available once you have at least one tunnel configured.
+- **View Connections** — list every configured tunnel with its connection string and QR code.
+- **Rotate Connection Strings** — replace the strings for the tunnels you select. Do this if a string may have reached someone it shouldn't have. Match the service and interface IDs in **View Connections** to find the new string, then give it to every client of the rotated tunnel. To keep your strings when prompted to rotate them, submit with none selected.
