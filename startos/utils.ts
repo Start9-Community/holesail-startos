@@ -1,5 +1,6 @@
-import { utils } from '@start9labs/start-sdk'
+import { T, utils } from '@start9labs/start-sdk'
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto'
+import { sdk } from './sdk'
 
 /**
  * The IPv4 LXC-bridge `{ hostname, port }` for the interface on a binding of an
@@ -75,3 +76,31 @@ const { HOST, PORT, KEY } = process.env
 new Holesail({ server: true, host: HOST, port: Number(PORT), key: KEY, secure: KEY.charAt(5) === 's' })
   .ready()
   .then(() => console.log(\`Holesail is forwarding to \${HOST}:\${PORT}\`))`
+
+export const keyHash = (connectionString: string) =>
+  createHash('sha256').update(connectionString).digest('hex')
+
+// Package ids never contain '/', so the first one separates the two halves.
+export const tunnelKey = (packageId: string, interfaceId: string) =>
+  `${packageId}/${interfaceId}`
+
+// StartOS multiselect requires a distinct label for each tunnel.
+export const tunnelName = async (
+  effects: T.Effects,
+  packageId: string,
+  interfaceId: string,
+) => {
+  // start-os isn't a real package (no manifest) — label it directly.
+  const packageTitle =
+    packageId === 'start-os'
+      ? 'StartOS'
+      : ((await sdk
+          .getServiceManifest(effects, packageId, (m) => m?.title)
+          .once()) ?? packageId)
+  const iface = await effects.getServiceInterface({
+    packageId,
+    serviceInterfaceId: interfaceId,
+  })
+  const name = iface?.name ? `${packageTitle} - ${iface.name}` : packageTitle
+  return `${name} (${tunnelKey(packageId, interfaceId)})`
+}

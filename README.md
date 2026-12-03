@@ -68,11 +68,12 @@ The tunnel list is kept on a separate volume the containers cannot see, since it
 
 ## File Models
 
-One model, and its shape is unusual: it has no fixed fields at all.
+Two models. The tunnel list's shape is unusual: it has no fixed fields at all.
 
-| File         | Format | Modelled                | Written by                |
-| ------------ | ------ | ----------------------- | ------------------------- |
-| `store.json` | JSON   | Yes — `FileHelper.json` | The Manage Tunnels action |
+| File           | Format | Modelled                | Written by                                                   |
+| -------------- | ------ | ----------------------- | ------------------------------------------------------------ |
+| `store.json`   | JSON   | Yes — `FileHelper.json` | Manage Tunnels, Rotate Connection Strings                    |
+| `exposed.json` | JSON   | Yes — `FileHelper.json` | The 2.4.1:15 migration; emptied by Rotate Connection Strings |
 
 It is a **nested map**, keyed by package id and then by interface id, whose values are connection strings. Every tunnel is one entry, and the daemon set is generated from it directly — the store _is_ the configuration.
 
@@ -81,7 +82,9 @@ It is a **nested map**, keyed by package id and then by interface id, whose valu
 - **A private tunnel's clients use the stored string itself.** It is a secret: anyone holding it can reach the tunnelled interface from anywhere.
 - **A public tunnel's clients use `hs://0000` plus the z32-encoded public key**, which View Connections derives from the stored string. Clients holding it cannot impersonate the server, but the DHT nodes that store the tunnel's records see that key, so a public tunnel is open to anyone who learns it.
 
-Both are stable across restarts, so they do not need re-sharing; only switching the tunnel between public and private replaces them.
+Both are stable across restarts, so they do not need re-sharing; only switching the tunnel between public and private, or rotating it, replaces them.
+
+**`exposed.json` holds `hashes`: the sha256 of each stored string that existed when the server updated to 2.4.1:15.** Releases before 2.4.1:14 wrote connection strings to the service log, and this package cannot tell which of those strings were created later on 2.4.1:14, so it records them all. It holds hashes rather than the strings. While a stored string still matches one, the rotate task stays raised.
 
 Nothing else is modelled — the application has no configuration of its own here beyond the environment each daemon is given.
 
@@ -115,7 +118,7 @@ Creating a tunnel generates its connection string; the remote end needs a Holesa
 
 ## Actions
 
-Two actions.
+Three actions.
 
 ### Manage Tunnels
 
@@ -137,15 +140,26 @@ Shows the connection strings clients use for the configured tunnels — for a pu
 - **Repeat safety:** read-only, and the strings are stable, so re-running returns the same values.
 - **These are credentials.** Anyone holding one can reach the tunnelled interface.
 
+### Rotate Connection Strings
+
+Replaces the connection strings of the tunnels selected, keeping each tunnel's mode.
+
+- **Disabled until at least one tunnel exists.**
+- **Pre-selects the tunnels whose strings match hashes in `exposed.json`**; the form otherwise starts empty.
+- **What it changes:** each selected tunnel's stored string, so only those daemons reconcile, and a public tunnel gets a new server keypair. Every run also empties `exposed.json`, including a run with nothing selected, which is how a user keeps their existing strings.
+- **Cost:** every client of a rotated tunnel loses access until it is given the new string from View Connections. The action warns before it runs.
+- **Repeat safety:** not idempotent. Each run replaces the selected strings again.
+
 ## Tasks
 
-One, and it is reactive.
+Two, both reactive.
 
-| Task           | Severity   | Raised when               | Cleared when        |
-| -------------- | ---------- | ------------------------- | ------------------- |
-| Manage Tunnels | `critical` | No tunnels are configured | A tunnel is created |
+| Task                      | Severity    | Raised when                                      | Cleared when                                            |
+| ------------------------- | ----------- | ------------------------------------------------ | ------------------------------------------------------- |
+| Manage Tunnels            | `critical`  | No tunnels are configured                        | A tunnel is created                                     |
+| Rotate Connection Strings | `important` | A stored string matches a hash in `exposed.json` | The action runs, or no stored string matches any longer |
 
-`critical` blocks the service from starting and suspends the ordinary controls — which is honest here, since a Holesail with no tunnels has nothing to do.
+The Manage Tunnels task's `critical` blocks the service from starting and suspends the ordinary controls — which is honest here, since a Holesail with no tunnels has nothing to do.
 
 ## Health Checks
 
@@ -173,7 +187,7 @@ Tunnels whose target service is not present on the restored server simply fail t
 
 1. **Server mode only.** This package does not run a Holesail client.
 2. **No local interface at all.** Everything is reached over the peer-to-peer network.
-3. **Connection strings are credentials**, are stable, and are in the backup.
+3. **Connection strings are credentials** and are included in backups. Older service logs may still contain previous strings. Rotation replaces the credentials; it does not remove those log entries.
 4. **The health check does not test connectivity**, only that the daemon is running.
 5. **A tunnel's target is resolved by interface id**, so removing or renaming an interface on the target service silently stops that tunnel from resolving.
 6. **The subcontainer names are derived from the tunnel**, so they vary per install.
@@ -198,6 +212,7 @@ volumes:
   startos: not mounted # holds store.json
 file_models:
   - store.json # nested map: packageId -> interfaceId -> connection string
+  - exposed.json # { hashes: sha256 of each string stored at the 2.4.1:15 update }
 startos_managed_env_vars: # per tunnel daemon
   - PORT
   - HOST
@@ -207,9 +222,11 @@ dependencies: [] # can tunnel any installed service; none can be declared
 interfaces: {} # none; reachability is peer-to-peer
 actions:
   - manage-tunnels
-  - view-connections # hidden until a tunnel exists
+  - view-connections # disabled until a tunnel exists
+  - rotate-connection-strings # disabled until a tunnel exists
 tasks:
   - { action: manage-tunnels, severity: critical } # reactive on an empty tunnel list
+  - { action: rotate-connection-strings, severity: important } # while a string from before 2.4.1:15 is still in use
 health_checks: # one per tunnel; reports the daemon, not connectivity
   - <packageId>-<interfaceId>
 ```
